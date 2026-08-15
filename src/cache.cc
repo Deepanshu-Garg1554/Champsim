@@ -1,11 +1,24 @@
+#include<bits/stdc++.h>
 #include "cache.h"
 #include "set.h"
-
+map<int,int> accessed;
+map<int,int> hot;
+map<int,int> cold;
+map<int,vector<int>> assigned;
 uint64_t l2pf_access = 0;
-
+uint32_t temp_set;
+uint32_t real_set;
+bool hot_set;
+int num_iterations;
 void CACHE::handle_fill()
 {
     // handle fill
+    // ** DO READ THS
+    // WE MAY REMOVE THIS IF CONDITION TO CHECK IPC AS WE CAN KEEP COUNT OF TOTAL NUM OF MISSES INSTEAD OF JUST LLC
+    //  *** SHOUD TRY ONCE  **** 
+    // if(cache_type==IS_LLC){
+      num_iterations++;
+    // }
     uint32_t fill_cpu = (MSHR.next_fill_index == MSHR_SIZE) ? NUM_CPUS : MSHR.entry[MSHR.next_fill_index].cpu;
     if (fill_cpu == NUM_CPUS)
         return;
@@ -21,6 +34,9 @@ void CACHE::handle_fill()
 
         // find victim
         uint32_t set = get_set(MSHR.entry[mshr_index].address), way;
+        temp_set=set;
+        real_set=set;
+        accessed[set]++;
         if (cache_type == IS_LLC) {
             way = llc_find_victim(fill_cpu, MSHR.entry[mshr_index].instr_id, set, block[set], MSHR.entry[mshr_index].ip, MSHR.entry[mshr_index].full_addr, MSHR.entry[mshr_index].type);
         }
@@ -31,8 +47,10 @@ void CACHE::handle_fill()
         if ((cache_type == IS_LLC) && (way == LLC_WAY)) { // this is a bypass that does not fill the LLC
 
             // update replacement policy
+            // ** DO READ THIS
+            // I HAVE PUT temp_set IN IT ALSO, BUT MAYBE IT IS NOT REQUIRED
             if (cache_type == IS_LLC) {
-                llc_update_replacement_state(fill_cpu, set, way, MSHR.entry[mshr_index].full_addr, MSHR.entry[mshr_index].ip, 0, MSHR.entry[mshr_index].type, 0);
+                llc_update_replacement_state(fill_cpu, temp_set, way, MSHR.entry[mshr_index].full_addr, MSHR.entry[mshr_index].ip, 0, MSHR.entry[mshr_index].type, 0);
 
             }
             else
@@ -83,15 +101,15 @@ void CACHE::handle_fill()
         uint8_t  do_fill = 1;
 
         // is this dirty?
-        if (block[set][way].dirty) {
+        if (block[temp_set][way].dirty) {
 
             // check if the lower level WQ has enough room to keep this writeback request
             if (lower_level) {
-                if (lower_level->get_occupancy(2, block[set][way].address) == lower_level->get_size(2, block[set][way].address)) {
+                if (lower_level->get_occupancy(2, block[temp_set][way].address) == lower_level->get_size(2, block[temp_set][way].address)) {
 
                     // lower level WQ is full, cannot replace this victim
                     do_fill = 0;
-                    lower_level->increment_WQ_FULL(block[set][way].address);
+                    lower_level->increment_WQ_FULL(block[temp_set][way].address);
                     STALL[MSHR.entry[mshr_index].type]++;
 
                     DP ( if (warmup_complete[fill_cpu]) {
@@ -104,9 +122,9 @@ void CACHE::handle_fill()
 
                     writeback_packet.fill_level = fill_level << 1;
                     writeback_packet.cpu = fill_cpu;
-                    writeback_packet.address = block[set][way].address;
-                    writeback_packet.full_addr = block[set][way].full_addr;
-                    writeback_packet.data = block[set][way].data;
+                    writeback_packet.address = block[temp_set][way].address;
+                    writeback_packet.full_addr = block[temp_set][way].full_addr;
+                    writeback_packet.data = block[temp_set][way].data;
                     writeback_packet.instr_id = MSHR.entry[mshr_index].instr_id;
                     writeback_packet.ip = 0; // writeback does not have ip
                     writeback_packet.type = WRITEBACK;
@@ -127,25 +145,28 @@ void CACHE::handle_fill()
         if (do_fill){
             // update prefetcher
 	  if (cache_type == IS_L1I)
-	    l1i_prefetcher_cache_fill(fill_cpu, ((MSHR.entry[mshr_index].ip)>>LOG2_BLOCK_SIZE)<<LOG2_BLOCK_SIZE, set, way, (MSHR.entry[mshr_index].type == PREFETCH) ? 1 : 0, ((block[set][way].ip)>>LOG2_BLOCK_SIZE)<<LOG2_BLOCK_SIZE);
+	    l1i_prefetcher_cache_fill(fill_cpu, ((MSHR.entry[mshr_index].ip)>>LOG2_BLOCK_SIZE)<<LOG2_BLOCK_SIZE, set, way, (MSHR.entry[mshr_index].type == PREFETCH) ? 1 : 0, ((block[temp_set][way].ip)>>LOG2_BLOCK_SIZE)<<LOG2_BLOCK_SIZE);
 	    if (cache_type == IS_L1D)
-	      l1d_prefetcher_cache_fill(MSHR.entry[mshr_index].full_addr, set, way, (MSHR.entry[mshr_index].type == PREFETCH) ? 1 : 0, block[set][way].address<<LOG2_BLOCK_SIZE,
+	      l1d_prefetcher_cache_fill(MSHR.entry[mshr_index].full_addr, temp_set, way, (MSHR.entry[mshr_index].type == PREFETCH) ? 1 : 0, block[temp_set][way].address<<LOG2_BLOCK_SIZE,
 					MSHR.entry[mshr_index].pf_metadata);
 	    if  (cache_type == IS_L2C)
-	      MSHR.entry[mshr_index].pf_metadata = l2c_prefetcher_cache_fill(MSHR.entry[mshr_index].address<<LOG2_BLOCK_SIZE, set, way, (MSHR.entry[mshr_index].type == PREFETCH) ? 1 : 0,
-									     block[set][way].address<<LOG2_BLOCK_SIZE, MSHR.entry[mshr_index].pf_metadata);
+	      MSHR.entry[mshr_index].pf_metadata = l2c_prefetcher_cache_fill(MSHR.entry[mshr_index].address<<LOG2_BLOCK_SIZE, temp_set, way, (MSHR.entry[mshr_index].type == PREFETCH) ? 1 : 0,
+									     block[temp_set][way].address<<LOG2_BLOCK_SIZE, MSHR.entry[mshr_index].pf_metadata);
             if (cache_type == IS_LLC)
 	      {
 		cpu = fill_cpu;
+    // CHANGED HERE ALSO
 		MSHR.entry[mshr_index].pf_metadata = llc_prefetcher_cache_fill(MSHR.entry[mshr_index].address<<LOG2_BLOCK_SIZE, set, way, (MSHR.entry[mshr_index].type == PREFETCH) ? 1 : 0,
-									       block[set][way].address<<LOG2_BLOCK_SIZE, MSHR.entry[mshr_index].pf_metadata);
+									       block[temp_set][way].address<<LOG2_BLOCK_SIZE, MSHR.entry[mshr_index].pf_metadata);
 		cpu = 0;
 	      }
               
             // update replacement policy
             if (cache_type == IS_LLC) {
-                llc_update_replacement_state(fill_cpu, set, way, MSHR.entry[mshr_index].full_addr, MSHR.entry[mshr_index].ip, block[set][way].full_addr, MSHR.entry[mshr_index].type, 0);
+                llc_update_replacement_state(fill_cpu, temp_set, way, MSHR.entry[mshr_index].full_addr, MSHR.entry[mshr_index].ip, block[temp_set][way].full_addr, MSHR.entry[mshr_index].type, 0);
             }
+            // ** CAN DO THIS ALSO->
+            // THINKING TO PUT TEMP_SET IN BELOW ALSO AS I DON
             else
                 update_replacement_state(fill_cpu, set, way, MSHR.entry[mshr_index].full_addr, MSHR.entry[mshr_index].ip, block[set][way].full_addr, MSHR.entry[mshr_index].type, 0);
 
@@ -158,7 +179,7 @@ void CACHE::handle_fill()
             // RFO marks cache line dirty
             if (cache_type == IS_L1D) {
                 if (MSHR.entry[mshr_index].type == RFO)
-                    block[set][way].dirty = 1;
+                    block[temp_set][way].dirty = 1;
             }
 
             // check fill level
@@ -238,12 +259,15 @@ void CACHE::handle_writeback()
 
         // access cache
         uint32_t set = get_set(WQ.entry[index].address);
+        temp_set=set;
+        real_set=set;
         int way = check_hit(&WQ.entry[index]);
         
         if (way >= 0) { // writeback hit (or RFO hit for L1D)
 
             if (cache_type == IS_LLC) {
-                llc_update_replacement_state(writeback_cpu, set, way, block[set][way].full_addr, WQ.entry[index].ip, 0, WQ.entry[index].type, 1);
+              // CHANGED HERE ALSO in block[temp_set][]
+                llc_update_replacement_state(writeback_cpu, temp_set, way, block[temp_set][way].full_addr, WQ.entry[index].ip, 0, WQ.entry[index].type, 1);
 
             }
             else
@@ -397,6 +421,8 @@ void CACHE::handle_writeback()
             else {
                 // find victim
                 uint32_t set = get_set(WQ.entry[index].address), way;
+                 temp_set=set;
+                 real_set = set;
                 if (cache_type == IS_LLC) {
                     way = llc_find_victim(writeback_cpu, WQ.entry[index].instr_id, set, block[set], WQ.entry[index].ip, WQ.entry[index].full_addr, WQ.entry[index].type);
                 }
@@ -413,15 +439,15 @@ void CACHE::handle_writeback()
                 uint8_t  do_fill = 1;
 
                 // is this dirty?
-                if (block[set][way].dirty) {
+                if (block[temp_set][way].dirty) {
 
                     // check if the lower level WQ has enough room to keep this writeback request
                     if (lower_level) { 
-                        if (lower_level->get_occupancy(2, block[set][way].address) == lower_level->get_size(2, block[set][way].address)) {
+                        if (lower_level->get_occupancy(2, block[temp_set][way].address) == lower_level->get_size(2, block[temp_set][way].address)) {
 
                             // lower level WQ is full, cannot replace this victim
                             do_fill = 0;
-                            lower_level->increment_WQ_FULL(block[set][way].address);
+                            lower_level->increment_WQ_FULL(block[temp_set][way].address);
                             STALL[WQ.entry[index].type]++;
 
                             DP ( if (warmup_complete[writeback_cpu]) {
@@ -434,9 +460,9 @@ void CACHE::handle_writeback()
 
                             writeback_packet.fill_level = fill_level << 1;
                             writeback_packet.cpu = writeback_cpu;
-                            writeback_packet.address = block[set][way].address;
-                            writeback_packet.full_addr = block[set][way].full_addr;
-                            writeback_packet.data = block[set][way].data;
+                            writeback_packet.address = block[temp_set][way].address;
+                            writeback_packet.full_addr = block[temp_set][way].full_addr;
+                            writeback_packet.data = block[temp_set][way].data;
                             writeback_packet.instr_id = WQ.entry[index].instr_id;
                             writeback_packet.ip = 0;
                             writeback_packet.type = WRITEBACK;
@@ -466,14 +492,14 @@ void CACHE::handle_writeback()
                     if (cache_type == IS_LLC)
 		      {
 			cpu = writeback_cpu;
-			WQ.entry[index].pf_metadata =llc_prefetcher_cache_fill(WQ.entry[index].address<<LOG2_BLOCK_SIZE, set, way, 0,
-									       block[set][way].address<<LOG2_BLOCK_SIZE, WQ.entry[index].pf_metadata);
+			WQ.entry[index].pf_metadata =llc_prefetcher_cache_fill(WQ.entry[index].address<<LOG2_BLOCK_SIZE, temp_set, way, 0,
+									       block[temp_set][way].address<<LOG2_BLOCK_SIZE, WQ.entry[index].pf_metadata);
 			cpu = 0;
 		      }
 
                     // update replacement policy
                     if (cache_type == IS_LLC) {
-                        llc_update_replacement_state(writeback_cpu, set, way, WQ.entry[index].full_addr, WQ.entry[index].ip, block[set][way].full_addr, WQ.entry[index].type, 0);
+                        llc_update_replacement_state(writeback_cpu, temp_set, way, WQ.entry[index].full_addr, WQ.entry[index].ip, block[temp_set][way].full_addr, WQ.entry[index].type, 0);
                     }
                     else
                         update_replacement_state(writeback_cpu, set, way, WQ.entry[index].full_addr, WQ.entry[index].ip, block[set][way].full_addr, WQ.entry[index].type, 0);
@@ -482,10 +508,10 @@ void CACHE::handle_writeback()
                     sim_miss[writeback_cpu][WQ.entry[index].type]++;
                     sim_access[writeback_cpu][WQ.entry[index].type]++;
 
-                    fill_cache(set, way, &WQ.entry[index]);
+                    fill_cache(temp_set, way, &WQ.entry[index]);
 
                     // mark dirty
-                    block[set][way].dirty = 1; 
+                    block[temp_set][way].dirty = 1; 
 
                     // check fill level
                     if (WQ.entry[index].fill_level < fill_level) {
@@ -536,6 +562,8 @@ void CACHE::handle_read()
 
             // access cache
             uint32_t set = get_set(RQ.entry[index].address);
+            temp_set=set;
+            real_set=set;
             int way = check_hit(&RQ.entry[index]);
             
             if (way >= 0) { // read hit
@@ -573,14 +601,14 @@ void CACHE::handle_read()
                     else if (cache_type == IS_LLC)
 		      {
 			cpu = read_cpu;
-			llc_prefetcher_operate(block[set][way].address<<LOG2_BLOCK_SIZE, RQ.entry[index].ip, 1, RQ.entry[index].type, 0);
+			llc_prefetcher_operate(block[temp_set][way].address<<LOG2_BLOCK_SIZE, RQ.entry[index].ip, 1, RQ.entry[index].type, 0);
 			cpu = 0;
 		      }
                 }
 
                 // update replacement policy
                 if (cache_type == IS_LLC) {
-                    llc_update_replacement_state(read_cpu, set, way, block[set][way].full_addr, RQ.entry[index].ip, 0, RQ.entry[index].type, 1);
+                    llc_update_replacement_state(read_cpu, temp_set, way, block[temp_set][way].full_addr, RQ.entry[index].ip, 0, RQ.entry[index].type, 1);
 
                 }
                 else
@@ -614,11 +642,11 @@ void CACHE::handle_read()
                 }
 
                 // update prefetch stats and reset prefetch bit
-                if (block[set][way].prefetch) {
+                if (block[temp_set][way].prefetch) {
                     pf_useful++;
-                    block[set][way].prefetch = 0;
+                    block[temp_set][way].prefetch = 0;
                 }
-                block[set][way].used = 1;
+                block[temp_set][way].used = 1;
 
                 HIT[RQ.entry[index].type]++;
                 ACCESS[RQ.entry[index].type]++;
@@ -839,13 +867,15 @@ void CACHE::handle_prefetch()
 
             // access cache
             uint32_t set = get_set(PQ.entry[index].address);
+            temp_set=set;
+            real_set=set;
             int way = check_hit(&PQ.entry[index]);
             
             if (way >= 0) { // prefetch hit
 
                 // update replacement policy
                 if (cache_type == IS_LLC) {
-                    llc_update_replacement_state(prefetch_cpu, set, way, block[set][way].full_addr, PQ.entry[index].ip, 0, PQ.entry[index].type, 1);
+                    llc_update_replacement_state(prefetch_cpu, temp_set, way, block[temp_set][way].full_addr, PQ.entry[index].ip, 0, PQ.entry[index].type, 1);
 
                 }
                 else
@@ -865,7 +895,7 @@ void CACHE::handle_prefetch()
                     else if (cache_type == IS_LLC)
 		      {
 			cpu = prefetch_cpu;
-			PQ.entry[index].pf_metadata = llc_prefetcher_operate(block[set][way].address<<LOG2_BLOCK_SIZE, PQ.entry[index].ip, 1, PREFETCH, PQ.entry[index].pf_metadata);
+			PQ.entry[index].pf_metadata = llc_prefetcher_operate(block[temp_set][way].address<<LOG2_BLOCK_SIZE, PQ.entry[index].ip, 1, PREFETCH, PQ.entry[index].pf_metadata);
 			cpu = 0;
 		      }
 		  }
@@ -1044,6 +1074,80 @@ void CACHE::handle_prefetch()
 
 void CACHE::operate()
 {
+    hot_set=false;
+    handle_fill();
+    handle_writeback();
+    reads_available_this_cycle = MAX_READ;
+    handle_read();
+
+    if (PQ.occupancy && (reads_available_this_cycle > 0))
+        handle_prefetch();
+    if(num_iterations%1000==0 && num_iterations>0){
+      
+      
+      
+      //  **** WE CAN DO THIS UNCOMMENT IF WE WANT CORRECT OUTPUT BUT NOT FOR IPC
+      
+      // Doubt ->  how to do valid=false in only LLc
+      
+      // if(num_iterations!=10000){
+      //     for(auto it=cold.begin();it!=cold.end();it++){
+      //       for(int k=NUM_WAY;k>=9;k++){
+      //         block[it->first][j].valid=false;
+      //       }
+      //     }
+      //   // making invalid of cold assigned eralier to  hotsets
+     
+      // }
+      hot.clear();
+      cold.clear();
+      assigned.clear();
+
+        vector<pair<int,int>> x;
+        // Here was source of error
+        for(int i=0;i<2048;i++){
+          x.push_back({accessed[i],i});
+        }
+        sort(x.begin(),x.end());
+        
+        for(int i=0;i<64;i++){
+          // i=0 to i<256
+          int r=16;
+          //  r is for the lru updation of corresponding cold sets to a hot set
+          // cout<<"Countsss\n";
+          // cout<<2048-i-1<<endl;
+          hot[x[2048-i-1].second]++;
+          int hot_set_num=x[2048-i-1].second;
+          // for each hot we have 7 cold sets assigned using this map
+          // cout<<"JJJ\n";
+          for(int j=i*7;j<i*7+7 && j<2048-i;j++){
+            // cout<<j<<endl;
+            // if(j==1791){
+            //   cout<<"egbk"<<x[j].second<<endl;
+            // }
+            assigned[hot_set_num].push_back(x[j].second);
+            cold[x[j].second]++;
+            //  j=cold set number
+            // for(int k=9;k<NUM_WAY;k++){
+            //   // k= way of that cold set assigned to hot set
+            //   // ** DO READ THIS TO UNDERSTAND WHAT I DID
+
+            //   // making valid= false as these weays even if contained data then also it is of no use to us now for the hot set
+            //   // also valid is preventing us from updating the lru values initially
+            //   block[j][k].valid=false;
+            //   // ** SHOULD THIS BE DONE IN SRRIP ALSO ?? 
+            //   // LRU updation like we did in lru case
+            //   block[j][k].lru=r++;
+            // }
+
+
+          }
+          // cout<<"COMPLETE\n";
+        }
+        // we have assingned hot and cold to the sets
+    }
+    
+
     handle_fill();
     handle_writeback();
     reads_available_this_cycle = MAX_READ;
@@ -1120,6 +1224,8 @@ void CACHE::fill_cache(uint32_t set, uint32_t way, PACKET *packet)
 int CACHE::check_hit(PACKET *packet)
 {
     uint32_t set = get_set(packet->address);
+    temp_set=set;
+    real_set=set;
     int match_way = -1;
 
     if (NUM_SET < set) {
@@ -1128,11 +1234,18 @@ int CACHE::check_hit(PACKET *packet)
         cerr << " event: " << packet->event_cycle << endl;
         assert(0);
     }
-
+    uint32_t num_way=NUM_WAY;
+    // DO READ THIS
+    // *** THINKING TO REMOVE THE CACHE TYPE THING FROM IF CONDITION ***
+    
+    if(cold[set] && cache_type==IS_LLC){
+      num_way=9;
+    }
     // hit
-    for (uint32_t way=0; way<NUM_WAY; way++) {
+    for (uint32_t way=0; way<num_way; way++) {
         if (block[set][way].valid && (block[set][way].tag == packet->address)) {
-
+            temp_set=set;
+            real_set=set;
             match_way = way;
 
             DP ( if (warmup_complete[packet->cpu]) {
@@ -1140,11 +1253,33 @@ int CACHE::check_hit(PACKET *packet)
             cout << " full_addr: " << packet->full_addr << " tag: " << block[set][way].tag << " data: " << block[set][way].data << dec;
             cout << " set: " << set << " way: " << way << " lru: " << block[set][way].lru;
             cout << " event: " << packet->event_cycle << " cycle: " << current_core_cycle[cpu] << endl; });
-
-            break;
+            return way;
         }
     }
 
+    // *** THINKING TO REMOVE THE CACHE TYPE THING FROM IF CONDITION ***
+ 
+    if(hot[set] && cache_type==IS_LLC){
+      vector<int> x=assigned[set];
+      for(int i=0;i<x.size();i++){
+        // set=i
+          for(int j=9;j<NUM_WAY;j++){
+            // way=j
+            if (block[i][j].valid && (block[i][j].tag == packet->address)) {
+              match_way = j;
+              DP ( if (warmup_complete[packet->cpu]) {
+              cout << "[" << NAME << "] " << __func__ << " instr_id: " << packet->instr_id << " type: " << +packet->type << hex << " addr: " << packet->address;
+              cout << " full_addr: " << packet->full_addr << " tag: " << block[i][j].tag << " data: " << block[i][j].data << dec;
+              cout << " set: " << set << " way: " << j << " lru: " << block[i][j].lru;
+              cout << " event: " << packet->event_cycle << " cycle: " << current_core_cycle[cpu] << endl; });
+              real_set=set;
+              temp_set=i;
+              return j;
+          }
+        }
+      }
+    }
+    // if miss then return -1
     return match_way;
 }
 

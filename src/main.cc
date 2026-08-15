@@ -1,10 +1,10 @@
 #define _BSD_SOURCE
-
+#include "cache.h"
 #include <getopt.h>
 #include "ooo_cpu.h"
 #include "uncore.h"
 #include <fstream>
-
+// unordered_map<int,long long int> rk;
 uint8_t warmup_complete[NUM_CPUS], 
         simulation_complete[NUM_CPUS], 
         all_warmup_complete = 0, 
@@ -132,8 +132,15 @@ void print_dram_stats()
         total_congested_cycle += uncore.DRAM.dbus_cycle_congested[i];
     if (uncore.DRAM.dbus_congested[NUM_TYPES][NUM_TYPES])
         cout << " AVG_CONGESTED_CYCLE: " << (total_congested_cycle / uncore.DRAM.dbus_congested[NUM_TYPES][NUM_TYPES]) << endl;
-    else
+    else{
         cout << " AVG_CONGESTED_CYCLE: -" << endl;
+         
+    }
+    // cout<<"Count FFFFF: "<<countx<<endl;
+    // for(auto it=rk.begin();it!=rk.end();it++){
+    //     cout<<it->first<<" "<<it->second<<" RK "<<dg[it->first]<<endl;
+    // }
+    
 }
 
 void reset_cache_stats(uint32_t cpu, CACHE *cache)
@@ -515,6 +522,7 @@ int main(int argc, char** argv)
 
     // check to see if knobs changed using getopt_long()
     int c;
+    // unordered_map<int,long long int> rk;
     while (1) {
         static struct option long_options[] =
         {
@@ -668,8 +676,9 @@ int main(int argc, char** argv)
                 printf("\n*** Trace file not found: %s ***\n\n", argv[i]);
                 assert(0);
             }
-
+            // cout<<"Count0 "<<count_traces<<endl;
             count_traces++;
+            // cout<<"Count1 "<<count_traces<<endl;
             if (count_traces > NUM_CPUS) {
                 printf("\n*** Too many traces for the configured number of cores ***\n\n");
                 assert(0);
@@ -679,7 +688,7 @@ int main(int argc, char** argv)
             found_traces = 1;
         }
     }
-
+    // cout<<"Count "<<count_traces<<endl;
     if (count_traces != NUM_CPUS) {
         printf("\n*** Not enough traces for the configured number of cores ***\n\n");
         assert(0);
@@ -699,10 +708,10 @@ int main(int argc, char** argv)
 
         // ROB
         ooo_cpu[i].ROB.cpu = i;
-
+        // cout<<"AAAA\n";
         // BRANCH PREDICTOR
         ooo_cpu[i].initialize_branch_predictor();
-
+        // cout<<"BBB\n";
         // TLBs
         ooo_cpu[i].ITLB.cpu = i;
         ooo_cpu[i].ITLB.cache_type = IS_ITLB;
@@ -710,7 +719,7 @@ int main(int argc, char** argv)
         ooo_cpu[i].ITLB.fill_level = FILL_L1;
         ooo_cpu[i].ITLB.extra_interface = &ooo_cpu[i].L1I;
         ooo_cpu[i].ITLB.lower_level = &ooo_cpu[i].STLB; 
-
+// cout<<"BBB\n";
         ooo_cpu[i].DTLB.cpu = i;
         ooo_cpu[i].DTLB.cache_type = IS_DTLB;
         //ooo_cpu[i].DTLB.MAX_READ = (2 > MAX_READ_PER_CYCLE) ? MAX_READ_PER_CYCLE : 2;
@@ -718,14 +727,14 @@ int main(int argc, char** argv)
         ooo_cpu[i].DTLB.fill_level = FILL_L1;
         ooo_cpu[i].DTLB.extra_interface = &ooo_cpu[i].L1D;
         ooo_cpu[i].DTLB.lower_level = &ooo_cpu[i].STLB;
-
+// cout<<"BBB\n";
         ooo_cpu[i].STLB.cpu = i;
         ooo_cpu[i].STLB.cache_type = IS_STLB;
         ooo_cpu[i].STLB.MAX_READ = 1;
         ooo_cpu[i].STLB.fill_level = FILL_L2;
         ooo_cpu[i].STLB.upper_level_icache[i] = &ooo_cpu[i].ITLB;
         ooo_cpu[i].STLB.upper_level_dcache[i] = &ooo_cpu[i].DTLB;
-
+// cout<<"BBB\n";
         // PRIVATE CACHE
         ooo_cpu[i].L1I.cpu = i;
         ooo_cpu[i].L1I.cache_type = IS_L1I;
@@ -733,17 +742,18 @@ int main(int argc, char** argv)
         ooo_cpu[i].L1I.MAX_READ = 2;
         ooo_cpu[i].L1I.fill_level = FILL_L1;
         ooo_cpu[i].L1I.lower_level = &ooo_cpu[i].L2C; 
+        // cout<<"AAAA\n";
         ooo_cpu[i].l1i_prefetcher_initialize();
 	ooo_cpu[i].L1I.l1i_prefetcher_cache_operate = cpu_l1i_prefetcher_cache_operate;
 	ooo_cpu[i].L1I.l1i_prefetcher_cache_fill = cpu_l1i_prefetcher_cache_fill;
-
+    // cout<<"AAAA\n";
         ooo_cpu[i].L1D.cpu = i;
         ooo_cpu[i].L1D.cache_type = IS_L1D;
         ooo_cpu[i].L1D.MAX_READ = (2 > MAX_READ_PER_CYCLE) ? MAX_READ_PER_CYCLE : 2;
         ooo_cpu[i].L1D.fill_level = FILL_L1;
         ooo_cpu[i].L1D.lower_level = &ooo_cpu[i].L2C; 
         ooo_cpu[i].L1D.l1d_prefetcher_initialize();
-
+// cout<<"AAAA\n";
         ooo_cpu[i].L2C.cpu = i;
         ooo_cpu[i].L2C.cache_type = IS_L2C;
         ooo_cpu[i].L2C.fill_level = FILL_L2;
@@ -751,7 +761,7 @@ int main(int argc, char** argv)
         ooo_cpu[i].L2C.upper_level_dcache[i] = &ooo_cpu[i].L1D;
         ooo_cpu[i].L2C.lower_level = &uncore.LLC;
         ooo_cpu[i].L2C.l2c_prefetcher_initialize();
-
+// cout<<"AAAA\n";
         // SHARED CACHE
         uncore.LLC.cache_type = IS_LLC;
         uncore.LLC.fill_level = FILL_LLC;
@@ -783,10 +793,11 @@ int main(int argc, char** argv)
         minor_fault[i] = 0;
         major_fault[i] = 0;
     }
-
+    // cout<<"AAAA\n";
     uncore.LLC.llc_initialize_replacement();
+    // cout<<"BBB\n";
     uncore.LLC.llc_prefetcher_initialize();
-
+    // cout<<"CCC\n";
     // simulation entry point
     start_time = time(NULL);
     uint8_t run_simulation = 1;
@@ -965,7 +976,8 @@ int main(int argc, char** argv)
     uncore.LLC.llc_replacement_final_stats();
     print_dram_stats();
     print_branch_stats();
+    // help();
 #endif
-
+    // cout<<"CCCCC"<endl;
     return 0;
 }
